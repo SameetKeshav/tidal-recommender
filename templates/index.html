@@ -1,0 +1,217 @@
+{% extends "base.html" %}
+{% block title %}Tidal Work Playlist — Dashboard{% endblock %}
+
+{% block content %}
+
+<!-- Preview banner (when a preview is waiting for confirmation) -->
+{% if preview %}
+<section class="preview-banner">
+  <div class="preview-header">
+    <div>
+      <h2>Playlist Preview</h2>
+      <p class="muted">{{ preview.tracks|length }} tracks &nbsp;·&nbsp;
+        ~{{ (preview.tracks | sum(attribute='duration_seconds') // 60) }} min
+        {% if preview.params.mood %}&nbsp;·&nbsp; {{ preview.params.mood }}{% endif %}
+      </p>
+    </div>
+    <div class="preview-actions">
+      <form method="post" action="/generate/confirm" style="display:inline">
+        <button type="submit" class="btn-primary">✓ Save to Tidal</button>
+      </form>
+      <form method="post" action="/generate/discard" style="display:inline">
+        <button type="submit" class="btn-secondary">✕ Discard</button>
+      </form>
+    </div>
+  </div>
+  <div class="preview-tracks">
+    {% for t in preview.tracks %}
+    <div class="preview-track">
+      <span class="track-num">{{ loop.index }}</span>
+      <span class="track-title">{{ t.title }}</span>
+      <span class="track-artist">{{ t.artist }}</span>
+      {% if t.bpm %}<span class="track-bpm">{{ t.bpm|int }} bpm</span>{% endif %}
+      {% if t.explicit %}<span class="tag-explicit">E</span>{% endif %}
+      <span class="track-dur">{{ (t.duration_seconds // 60) }}:{{ '%02d' % (t.duration_seconds % 60) }}</span>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<div class="grid">
+
+  <!-- Status card -->
+  <section class="card">
+    <h2>Data Status</h2>
+    {% if last_sync %}
+      <p class="stat-row"><span>Last sync</span><span>{{ last_sync.synced_at[:16].replace('T', ' ') }}</span></p>
+      <p class="stat-row"><span>Favorites</span><span>{{ last_sync.favorites_count }}</span></p>
+      <p class="stat-row"><span>History (alltime)</span><span>{{ last_sync.history_alltime_count }}</span></p>
+      <p class="stat-row"><span>History (monthly)</span><span>{{ last_sync.history_monthly_count }}</span></p>
+    {% else %}
+      <p class="muted">No sync yet — run sync first</p>
+    {% endif %}
+    <p class="stat-row"><span>Cached tracks</span><span>{{ track_count }}</span></p>
+
+    <form method="post" action="/sync" class="mt">
+      <label class="checkbox-row">
+        <input type="checkbox" name="discover" value="true" />
+        Also discover similar artists
+      </label>
+      <button type="submit" class="btn-secondary">↻ Sync Now</button>
+    </form>
+  </section>
+
+  <!-- Generate card -->
+  <section class="card">
+    <h2>Generate Playlist</h2>
+
+    {% if generation_status.running %}
+      <p class="status-pill running" id="gen-status">Generating...</p>
+    {% elif generation_status.last_result and generation_status.last_result.error is defined %}
+      <p class="status-pill error">Error: {{ generation_status.last_result.error }}</p>
+    {% elif generation_status.last_result %}
+      <p class="status-pill success">
+        Created: {{ generation_status.last_result.name }}
+        ({{ generation_status.last_result.track_count }} tracks,
+        ~{{ generation_status.last_result.duration_minutes }} min)
+      </p>
+    {% endif %}
+
+    <form method="post" action="/generate/preview">
+      <label>
+        Length (minutes)
+        <input type="number" name="length" value="60" min="15" max="240" />
+      </label>
+      <label>
+        Mood (optional)
+        <select name="mood">
+          <option value="">— match my taste —</option>
+          <option value="focus">Focus / Instrumental</option>
+          <option value="energized">Energized / Upbeat</option>
+          <option value="chill">Chill / Relaxed</option>
+        </select>
+      </label>
+      <label>
+        Playlist name
+        <input type="text" name="name" placeholder="Work Mix — Jun 14" />
+      </label>
+
+      <div class="option-group">
+        <label class="checkbox-row">
+          <input type="checkbox" name="use_llm" value="true"
+            {% if llm_available %}checked{% endif %}
+            {% if not llm_available %}disabled{% endif %} />
+          AI curation (LM Studio)
+          {% if not llm_available %}<span class="muted">— not running</span>{% endif %}
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" name="no_explicit" value="true" />
+          Exclude explicit tracks
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" name="replace_mode" value="true" id="replaceCheck" />
+          Replace existing playlist
+        </label>
+        <label class="checkbox-row" id="archiveRow" style="display:none; padding-left:20px">
+          <input type="checkbox" name="archive_before" value="true" />
+          Archive current tracks first
+        </label>
+      </div>
+
+      <button type="submit" class="btn-primary"
+        {% if generation_status.running or preview %}disabled{% endif %}>
+        ▶ Preview Playlist
+      </button>
+    </form>
+  </section>
+
+  <!-- Scheduler info -->
+  <section class="card">
+    <h2>Auto-Scheduler</h2>
+    <p class="stat-row"><span>Runs on</span><span>{{ schedule_day|upper }} at {{ schedule_hour }}:00</span></p>
+    <p class="muted">Configure via .env file</p>
+    <form method="post" action="/schedule/trigger" class="mt">
+      <button type="submit" class="btn-secondary">▶ Run Now</button>
+    </form>
+  </section>
+
+  <!-- LM Studio card -->
+  <section class="card">
+    <h2>LM Studio</h2>
+    <p class="stat-row">
+      <span>Status</span>
+      <span class="pill {% if llm_available %}pill-green{% else %}pill-gray{% endif %}">
+        {{ "Connected" if llm_available else "Not running" }}
+      </span>
+    </p>
+    <p class="muted">
+      Start LM Studio → load model → enable Local Server.<br/>
+      Default: <code>http://localhost:1234/v1</code>
+    </p>
+  </section>
+
+</div>
+
+<!-- Blacklist -->
+<section class="card full-width mt">
+  <h2>Blacklist <span class="muted" style="font-weight:400;text-transform:none;font-size:13px;">— tracks never included in playlists</span></h2>
+  <form method="post" action="/blacklist/add" class="blacklist-add-form">
+    <input type="text" name="track_id" placeholder="Tidal Track ID" required style="width:140px" />
+    <input type="text" name="title" placeholder="Title" style="width:160px" />
+    <input type="text" name="artist" placeholder="Artist" style="width:140px" />
+    <input type="text" name="reason" placeholder="Reason (optional)" style="width:180px" />
+    <button type="submit" class="btn-secondary" style="width:auto;padding:8px 14px">+ Add</button>
+  </form>
+  {% if blacklist %}
+  <table class="mt">
+    <thead>
+      <tr><th>Track ID</th><th>Title</th><th>Artist</th><th>Reason</th><th>Added</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for e in blacklist %}
+      <tr>
+        <td><code>{{ e.track_id }}</code></td>
+        <td>{{ e.title }}</td>
+        <td>{{ e.artist }}</td>
+        <td>{{ e.reason or '—' }}</td>
+        <td>{{ e.added_at[:10] }}</td>
+        <td>
+          <form method="post" action="/blacklist/remove" style="margin:0">
+            <input type="hidden" name="track_id" value="{{ e.track_id }}" />
+            <button type="submit" class="btn-remove">✕</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <p class="muted mt">No blacklisted tracks yet.</p>
+  {% endif %}
+</section>
+
+<!-- Recent playlists -->
+{% if playlists %}
+<section class="card full-width mt">
+  <h2>Recent Playlists</h2>
+  <table>
+    <thead>
+      <tr><th>Date</th><th>Name</th><th>Mood</th><th>Tracks</th><th>Duration</th></tr>
+    </thead>
+    <tbody>
+      {% for p in playlists %}
+      <tr>
+        <td>{{ p.created_at[:10] }}</td>
+        <td>{{ p.name }}</td>
+        <td>{{ p.mood or '—' }}</td>
+        <td>{{ p.track_count }}</td>
+        <td>{{ p.duration_minutes|int }} min</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% endblock %}
